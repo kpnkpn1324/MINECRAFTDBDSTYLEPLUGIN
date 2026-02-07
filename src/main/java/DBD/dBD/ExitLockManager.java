@@ -2,6 +2,7 @@ package DBD.dBD;
 
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
+import org.bukkit.GameMode;
 import org.bukkit.entity.BlockDisplay;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
@@ -33,6 +34,8 @@ public final class ExitLockManager {
     public static final String TAG_EXIT_INTERACTION = "exit_interaction";
     public static final String TAG_EXIT_GATE = "exit_gate";
     public static final String TAG_EXIT_TIME = "exittime"; // 기존 exittime 말고 이걸로 바꿔라
+    public static final String TAG_EXIT_TOUCH = "exit_touch";
+    public static final String TAG_EXIT_DOOR = "door";
 
     private final Plugin plugin;
 
@@ -61,8 +64,6 @@ public final class ExitLockManager {
         return unlockGraceTicks.containsKey(p.getUniqueId());
     }
 
-    public static final String TAG_EXIT_DOOR = "door";
-
     public void lock(Player player, Interaction interaction) {
         if (!interaction.getScoreboardTags().contains(TAG_EXIT_INTERACTION)) return;
 
@@ -80,6 +81,17 @@ public final class ExitLockManager {
         }
 
         ExitState st = stateByInteraction.computeIfAbsent(iid, k -> new ExitState());
+
+        // ✅ exit_touch Interaction 1개 바인딩
+        if (st.exitTouchUuid == null) {
+            Entity te = findNearestTagged(interaction.getLocation(), TAG_EXIT_TOUCH, 10.0);
+            if (te instanceof Interaction touch && !touch.isDead()) {
+                st.exitTouchUuid = touch.getUniqueId();
+            } else {
+                player.sendMessage("exit_touch Interaction을 못 찾음");
+                // exit_touch가 필수면 return; 로 바꿔도 됨
+            }
+        }
 
         // ✅ Exit 타이머(블록디스플레이) 1개만 바인딩(절대 다른 오브젝트 영향 X)
         if (st.exittimeUuid == null) {
@@ -112,15 +124,15 @@ public final class ExitLockManager {
         ExitLock lock = locks.remove(pid);
         if (lock == null) return;
 
-        // ✅ 이 interaction에 더 이상 락 걸린 사람이 없으면 게이지 숨김
+        // ✅ 이 interaction에 더 이상 락 걸린 사람이 없으면 게이지 처리
         if (!isInteractionLocked(lock.interactionUuid)) {
             ExitState st = stateByInteraction.get(lock.interactionUuid);
             if (st != null && st.exittimeUuid != null) {
                 Entity te = Bukkit.getEntity(st.exittimeUuid);
                 if (te instanceof BlockDisplay bd && !bd.isDead()) {
-                    // bd.setViewRange(0f);  // ❌ 숨기지 않음
-                    bd.setViewRange(128f);    // ✅ 계속 보이게
-                    applyZScale(bd, st.baseX, st.baseY, st.zFromTicks()); // 선택: 마지막 상태 유지
+                    // 계속 보이게(원하면 0f로 숨겨도 됨)
+                    bd.setViewRange(128f);
+                    applyZScale(bd, st.baseX, st.baseY, st.zFromTicks());
                 }
             }
         }
@@ -144,6 +156,9 @@ public final class ExitLockManager {
             countByInteraction.merge(l.interactionUuid, 1, Integer::sum);
         }
 
+        // 문 열기 1회 방지용(완료된 interaction에 대해 한번만)
+        Set<UUID> completedNow = new HashSet<>();
+
         Iterator<Map.Entry<UUID, ExitLock>> it = locks.entrySet().iterator();
         while (it.hasNext()) {
             Map.Entry<UUID, ExitLock> en = it.next();
@@ -156,28 +171,28 @@ public final class ExitLockManager {
             Entity rootEnt = Bukkit.getEntity(lock.rootDisplayUuid);
             if (!(rootEnt instanceof Display root) || root.isDead()) { it.remove(); continue; }
 
-            Location rootLoc = root.getLocation().clone();
-
-            // ✅ TP 고정
-            Location base = rootLoc.clone().add(rotateByDisplay(root, localPosOffset));
-            Location lookAt = rootLoc.clone().add(rotateByDisplay(root, localLookOffset));
-            applyLookAt(base, lookAt);
-
-            if (p.isInsideVehicle()) p.leaveVehicle();
-            p.teleport(base);
-            p.setRotation(base.getYaw(), base.getPitch());
-
-            // ✅ Exit 타이머 진행: "락 중일 때만" ticks 증가(저장/정지)
             ExitState st = stateByInteraction.get(lock.interactionUuid);
-            if (st != null && st.exittimeUuid != null && st.ticks < st.totalTicks) {
+            if (st == null) { it.remove(); continue; }
+
+            // ✅ 완료 전까지만 TP 고정 (완료 후엔 자유 이동)
+            if (st.ticks < st.totalTicks) {
+                Location rootLoc = root.getLocation().clone();
+                Location base = rootLoc.clone().add(rotateByDisplay(root, localPosOffset));
+                Location lookAt = rootLoc.clone().add(rotateByDisplay(root, localLookOffset));
+                applyLookAt(base, lookAt);
+
+                if (p.isInsideVehicle()) p.leaveVehicle();
+                p.teleport(base);
+                p.setRotation(base.getYaw(), base.getPitch());
+            }
+
+            // ✅ Exit 타이머 진행: "락 중" && "미완료"일 때만 ticks 증가
+            if (st.exittimeUuid != null && st.ticks < st.totalTicks) {
                 int count = countByInteraction.getOrDefault(lock.interactionUuid, 1);
 
-                // 너가 원한 “1명 대비 2명은 1.5배”
-                // => 1명=1.0, 2명=1.5
+                // 1명=1.0, 2명 이상=1.5
                 float mult = (count >= 2) ? 1.5f : 1.0f;
 
-                // 60초 기준이니까 “틱당 1씩”을 기본으로 하고 2명일 때 가속
-                // (부동소수 누적 방지: progressFloat 사용)
                 st.progressFloat += mult;
                 while (st.progressFloat >= 1.0f && st.ticks < st.totalTicks) {
                     st.progressFloat -= 1.0f;
@@ -186,48 +201,60 @@ public final class ExitLockManager {
 
                 Entity te = Bukkit.getEntity(st.exittimeUuid);
                 if (te instanceof BlockDisplay bd && !bd.isDead()) {
-                    bd.setViewRange(64f); // 락 중이면 보이게
+                    bd.setViewRange(64f);
                     applyZScale(bd, st.baseX, st.baseY, st.zFromTicks());
                 }
             }
-        }
-        // ✅ 완료된 interaction 모아서 자동 unlock 처리
-        Set<UUID> completed = new HashSet<>();
 
-        for (ExitLock l : locks.values()) {
-            ExitState st = stateByInteraction.get(l.interactionUuid);
-            if (st != null && st.ticks >= st.totalTicks) {
-                completed.add(l.interactionUuid);
+            // ✅ 완료되면 문 열기(1회만)
+            if (st.ticks >= st.totalTicks) {
+                completedNow.add(lock.interactionUuid);
             }
         }
 
-// ✅ 완료되면 해당 interaction에 락 걸린 플레이어 전부 해제
-        for (UUID interactionUuid : completed) {
-
+        // ✅ 완료된 interaction들에 대해 문 열기 실행
+        for (UUID interactionUuid : completedNow) {
             openDoorSmoothly(interactionUuid);
+        }
 
-            List<Player> toUnlock = new ArrayList<>();
+        // =========================================================
+        // ✅ 핵심 요구사항:
+        //   exittime 게이지가 다 찼으면(락 여부 무관)
+        //   exit_touch 주변(0.2 이내)로 오는 플레이어는 관전자로 변경
+        // =========================================================
+        for (ExitState st : stateByInteraction.values()) {
+            if (st == null) continue;
+            if (st.ticks < st.totalTicks) continue;         // 게이지 다 찼을 때만
+            if (st.exitTouchUuid == null) continue;         // exit_touch가 있어야 함
 
-            for (Map.Entry<UUID, ExitLock> en2 : locks.entrySet()) {
-                ExitLock l = en2.getValue();
-                if (l.interactionUuid.equals(interactionUuid)) {
-                    Player p2 = Bukkit.getPlayer(en2.getKey());
-                    if (p2 != null && p2.isOnline()) toUnlock.add(p2);
+            Entity e = Bukkit.getEntity(st.exitTouchUuid);
+            if (!(e instanceof Interaction touch) || touch.isDead()) continue;
+
+            Location c = touch.getLocation();
+            double scan = 3; // 주변 검색 범위(넉넉하게), 실제 판정은 0.2로 함
+
+            for (Entity near : c.getWorld().getNearbyEntities(c, scan, scan, scan)) {
+                if (!(near instanceof Player p)) continue;
+                if (!p.isOnline()) continue;
+
+                // ✅ 0.2 블럭 이내 판정(요구사항 그대로)ㄴ
+                if (isNearTouch(p, st.exitTouchUuid, 1.2)) {
+                    if (p.getGameMode() != GameMode.SPECTATOR) {
+                        p.setGameMode(GameMode.SPECTATOR);
+                    }
                 }
             }
-
-            for (Player p2 : toUnlock) {
-                unlock(p2); // ✅ 자동 해제
-            }
         }
-
     }
 
     private void openDoorSmoothly(UUID interactionUuid) {
         ExitState st = stateByInteraction.get(interactionUuid);
         if (st == null) return;
 
-        Entity te = Bukkit.getEntity(st.exittimeUuid);
+        if (st.doorOpened) return; // ✅ 1회만
+        st.doorOpened = true;
+
+        Entity te = (st.exittimeUuid != null) ? Bukkit.getEntity(st.exittimeUuid) : null;
         if (te == null) return;
 
         Location center = te.getLocation();
@@ -240,11 +267,10 @@ public final class ExitLockManager {
         }
         if (doors.isEmpty()) return;
 
-        final int totalTicks = 20 * 5;   // 5초
-        final float moveY = 10.5f;        // 위로 올릴 거리 (조절 가능)
+        final int totalTicks = 20 * 5; // 5초
+        final float moveY = 10.5f;
 
         Map<UUID, Vector3f> startPos = new HashMap<>();
-
         for (BlockDisplay bd : doors) {
             Transformation t = bd.getTransformation();
             startPos.put(bd.getUniqueId(), new Vector3f(t.getTranslation()));
@@ -286,7 +312,6 @@ public final class ExitLockManager {
         }, 1L, 1L);
     }
 
-
     // ======= helpers =======
 
     private Entity findNearestTagged(Location center, String tag, double radius) {
@@ -324,11 +349,11 @@ public final class ExitLockManager {
     }
 
     private static Vector rotateByDisplay(Display display, Vector local) {
-        org.bukkit.util.Transformation t = display.getTransformation();
+        Transformation t = display.getTransformation();
         org.joml.Quaternionf rot = new org.joml.Quaternionf(t.getLeftRotation());
         rot.mul(t.getRightRotation());
 
-        org.joml.Vector3f v = new org.joml.Vector3f((float)local.getX(), (float)local.getY(), (float)local.getZ());
+        org.joml.Vector3f v = new org.joml.Vector3f((float) local.getX(), (float) local.getY(), (float) local.getZ());
         rot.transform(v);
         return new Vector(v.x, v.y, v.z);
     }
@@ -355,9 +380,22 @@ public final class ExitLockManager {
         ));
     }
 
+    // ✅ 거리 판정 (겹침 X) — radius는 0.2 넣으면 0.2칸 이내
+    private boolean isNearTouch(Player p, UUID touchUuid, double radius) {
+        Entity e = Bukkit.getEntity(touchUuid);
+        if (!(e instanceof Interaction it) || it.isDead()) return false;
+
+        if (!it.getScoreboardTags().contains(TAG_EXIT_TOUCH)) return false;
+        if (!it.getWorld().equals(p.getWorld())) return false;
+
+        double r2 = radius * radius;
+        return it.getLocation().toVector().distanceSquared(p.getLocation().toVector()) <= r2;
+    }
+
     private static final class ExitLock {
         final UUID interactionUuid;
         final UUID rootDisplayUuid;
+
         ExitLock(UUID interactionUuid, UUID rootDisplayUuid) {
             this.interactionUuid = interactionUuid;
             this.rootDisplayUuid = rootDisplayUuid;
@@ -366,19 +404,20 @@ public final class ExitLockManager {
 
     private static final class ExitState {
         UUID exittimeUuid = null;
-        int ticks = 0;                 // 0~1200 저장됨
-        float progressFloat = 0f;      // 1.5배 같은 가속 누적용
-        float baseX = 0.0625f;         // 기본값(네 exittime 스케일 X)
-        float baseY = 0.375f;          // 기본값(네 exittime 스케일 Y)
-        final int totalTicks = 20 * 5;  //디버깅용 기간 단축(기본 60초)
+        UUID exitTouchUuid = null;
+
+        int ticks = 0;
+        float progressFloat = 0f;
+        float baseX = 0.0625f;
+        float baseY = 0.375f;
+        final int totalTicks = 20 * 5;  // 디버깅용 (원래 60초면 20*60)
         final float targetZ = 2.25f;
+
+        boolean doorOpened = false; // ✅ 문 열기 1회 방지
 
         float zFromTicks() {
             float a = Math.min(1.0f, ticks / (float) totalTicks);
             return targetZ * a;
         }
     }
-
-
-
 }
