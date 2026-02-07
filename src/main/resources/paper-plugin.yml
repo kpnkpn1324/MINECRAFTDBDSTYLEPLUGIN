@@ -1,0 +1,4 @@
+name: DBD
+version: '1.0'
+main: DBD.dBD.DBD
+api-version: '1.21'
