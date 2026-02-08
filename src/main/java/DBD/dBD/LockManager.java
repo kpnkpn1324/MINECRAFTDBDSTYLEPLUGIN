@@ -16,10 +16,32 @@ import org.bukkit.entity.Player;
 import org.bukkit.entity.TextDisplay;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.util.Vector;
-
+import java.util.UUID;
 import java.util.*;
 
 public final class LockManager {
+
+
+
+
+    // ✅ 현재 락된 플레이어 목록
+    public Set<UUID> getLockedPlayers() {
+        return new HashSet<>(locks.keySet());
+    }
+
+    // ✅ 플레이어가 락 상태인지
+    public boolean isPlayerLocked(UUID playerId) {
+        return locks.containsKey(playerId);
+    }
+
+    // ✅ 강제 언락(리듬게임 실패 시 호출용)
+    public void forceUnlockPlayer(UUID playerId) {
+        Player p = Bukkit.getPlayer(playerId);
+        if (p != null) unlock(p);
+        else locks.remove(playerId); // 오프라인이면 맵 정리만
+    }
+
+
 
     // =========================
     // ✅ 위치 오프셋(플레이어가 서 있을 위치) - display 로컬 기준
@@ -48,6 +70,10 @@ public final class LockManager {
     // ✅ 락 직후 가짜 쉬프트 이벤트 방지
     private final Map<UUID, Integer> unlockGraceTicks = new HashMap<>();
 
+    private RhythmPenaltyManager rhythmManager;
+    public void setRhythmManager(RhythmPenaltyManager rpm) {
+        this.rhythmManager = rpm;
+    }
     // =========================
     // ✅ 월드별 보스바 (progress_text 완료/전체 표시)
     // =========================
@@ -242,6 +268,25 @@ public final class LockManager {
         UUID p = player.getUniqueId();
         UUID i = interaction.getUniqueId();
 
+        // ✅ 이미 100% 완료면 진입 금지
+        ProgressState ps0 = progressByInteraction.get(i);
+        if (ps0 != null && ps0.progress >= 100) {
+            player.sendMessage("§a이미 해킹완료된 컴퓨터입니다.");
+            return;
+        }
+
+// (보강) progressState가 아직 없을 때도, progress_text가 100%면 막기
+        TextDisplay td0 = findNearestTextDisplayTagged(interaction.getLocation(), "progress_text", 6.0);
+        if (td0 != null && isCompletedProgressText(td0)) {
+            player.sendMessage("§a이미 해킹완료된 컴퓨터입니다.");
+            return;
+        }
+
+        // ✅ 이미 락 상태면(어딘가에 고정중이면) 다시 lock 시도 무시
+        if (locks.containsKey(p)) {
+            return;
+        }
+
         unlock(player); // 플레이어가 다른 곳에 lock 중이면 해제
         unlockGraceTicks.put(p, 10);
 
@@ -252,7 +297,7 @@ public final class LockManager {
         else if (arr[1] == null) slot = 1;
 
         if (slot == -1) {
-            player.sendMessage("이미 2명이 사용 중");
+            player.sendMessage("이미 2명이 해킹중입니다");
             return;
         }
 
@@ -349,6 +394,10 @@ public final class LockManager {
 
             // 진행도: interaction별로 1회만
             if (progressed.add(lock.interactionUuid)) {
+                if (rhythmManager != null && rhythmManager.isInRhythm(playerId)) {
+                    continue;
+                }
+
                 ProgressState ps = progressByInteraction.get(lock.interactionUuid);
                 if (ps != null && ps.progress < 100) {
                     ps.tickCounter++;
@@ -429,5 +478,22 @@ public final class LockManager {
         int progress = 0;
         int tickCounter = 0;
         UUID textUuid = null;
+    }
+
+    // 플레이어가 lock된 interaction UUID 얻기
+    public UUID getInteractionOfPlayer(UUID playerId) {
+        Lock l = locks.get(playerId);
+        return (l == null) ? null : l.interactionUuid;
+    }
+
+    // 특정 interaction에 lock된 모든 플레이어 UUID
+    public Set<UUID> getPlayersLockedToInteraction(UUID interactionUuid) {
+        Set<UUID> out = new HashSet<>();
+        for (Map.Entry<UUID, Lock> e : locks.entrySet()) {
+            if (e.getValue().interactionUuid.equals(interactionUuid)) {
+                out.add(e.getKey());
+            }
+        }
+        return out;
     }
 }

@@ -9,9 +9,11 @@ import org.bukkit.event.player.PlayerToggleSneakEvent;
 
 public final class LockListener implements Listener {
     private final LockManager lockManager;
+    private final RhythmPenaltyManager rhythm; // ✅ 추가
 
-    public LockListener(LockManager lockManager) {
+    public LockListener(LockManager lockManager, RhythmPenaltyManager rhythm) {
         this.lockManager = lockManager;
+        this.rhythm = rhythm;
     }
 
     @EventHandler
@@ -26,7 +28,13 @@ public final class LockListener implements Listener {
 
     @EventHandler
     public void onSneak(PlayerToggleSneakEvent e) {
-        if (!e.isSneaking()) return; // 쉬프트 눌렀을 때만
+        if (!e.isSneaking()) return;
+
+        // ✅ 리듬게임 중이면 쉬프트 언락 금지
+        if (rhythm != null && rhythm.isInRhythm(e.getPlayer().getUniqueId())) {
+            return;
+        }
+
         lockManager.unlock(e.getPlayer());
     }
 }

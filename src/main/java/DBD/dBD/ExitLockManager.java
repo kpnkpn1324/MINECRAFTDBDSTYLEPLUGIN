@@ -116,7 +116,7 @@ public final class ExitLockManager {
         // ✅ 락 직후 가짜 쉬프트 방지
         unlockGraceTicks.put(pid, 10);
 
-        player.sendMessage("Exit 락 진입");
+        //player.sendMessage("Exit 락 진입");
     }
 
     public void unlock(Player player) {
@@ -137,7 +137,7 @@ public final class ExitLockManager {
             }
         }
 
-        player.sendMessage("Exit 락 해제");
+        //player.sendMessage("Exit 락 해제");
     }
 
     private void tick() {
@@ -410,7 +410,7 @@ public final class ExitLockManager {
         float progressFloat = 0f;
         float baseX = 0.0625f;
         float baseY = 0.375f;
-        final int totalTicks = 20 * 5;  // 디버깅용 (원래 60초면 20*60)
+        final int totalTicks = 20 * 60;  // 디버깅용 (원래 60초면 20*60)
         final float targetZ = 2.25f;
 
         boolean doorOpened = false; // ✅ 문 열기 1회 방지
