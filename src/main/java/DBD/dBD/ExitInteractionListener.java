@@ -29,7 +29,7 @@ public final class ExitInteractionListener implements Listener {
         // ✅ 월드에 있는 컴퓨터(progress_text)가 전부 100%일 때만 탈출구 클릭 허용
         if (!allComputersCompleted(it.getWorld())) {
             e.setCancelled(true);
-            e.getPlayer().sendMessage("§c아직 모든 컴퓨터가 100%가 아닙니다.");
+            e.getPlayer().sendMessage("§c아직 모든 컴퓨터가 해킹되지 않았습니다.");
             return;
         }
 

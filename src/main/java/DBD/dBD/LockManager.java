@@ -48,13 +48,13 @@ public final class LockManager {
     // =========================
     private Vector localPosOffsetSlot0 = new Vector(-0.5, 0.05, 0.6);
     // 슬롯1 "추가 오프셋"(slot0에 더해짐). 절대값으로 쓰고 싶으면 tick()에 주석 참고
-    private Vector localPosOffsetSlot1Extra = new Vector(-0.5, 0.05, 1.6);
+    private Vector localPosOffsetSlot1Extra = new Vector(-0.1, 0.05, 1.6);
 
     // =========================
     // ✅ 시점 오프셋(플레이어가 "바라볼 지점") - display 로컬 기준 (슬롯별)
     // =========================
     private Vector localLookOffsetSlot0 = new Vector(0.0, 0.1, 0.9);
-    private Vector localLookOffsetSlot1 = new Vector(0.0, 0.1, -0.9);
+    private Vector localLookOffsetSlot1 = new Vector(0.0, 0.1, 1.9);
 
     private final Plugin plugin;
 
@@ -322,7 +322,7 @@ public final class LockManager {
         arr[slot] = p;
         locks.put(p, new Lock(i, root.getUniqueId(), slot));
 
-        player.sendMessage("고정됨 (슬롯 " + (slot + 1) + ")");
+        //player.sendMessage("고정됨 (슬롯 " + (slot + 1) + ")");
     }
 
     public void unlock(Player player) {
@@ -337,7 +337,7 @@ public final class LockManager {
             if (arr[0] == null && arr[1] == null) slots.remove(lock.interactionUuid);
         }
 
-        player.sendMessage("고정 해제됨");
+        //player.sendMessage("고정 해제됨");
     }
 
     // =========================
